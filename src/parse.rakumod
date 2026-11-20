@@ -12,62 +12,64 @@ class UnexpectedToken is Exception {
     }
 }
 
-sub chomp($tokens is rw, $expected) {
-    my $tok = $tokens.pull-one;
-    if ($tok.type == $expected) {
-        return $tok.lexeme;
-    } else {
-        UnexpectedToken.new(
-            expected => $expected.Str,
-            found => $tok.type.Str
-        ).throw;
-    }
-}
-
 role Node  {
-    method gen { ... }
+    #method tacky { ... }
     method Str { ... }
     method parse { ... }
 }
 
-class Constant does Node {
+role Expression does Node {
+    sub parse($parser) {
+	given $parser.peek.type {
+	    when t_minus
+	}
+    }
+}
+
+class Constant does Expression {
     has Int $.integer;
     
     method Str() {
         "Constant( $.integer )"
     }
 
-    method gen() {
-        asm::Immediate.new(integer => $.integer);
+    method parse($parser) {
+        return Constant.new(integer => $parser.expect(t_const).Int);
+    }
+}
+
+class Unop does Expression {
+    has TokenType $.op;
+    has Expression $.expr;
+
+    method Str() {
+	"Unop( op=$.op, expr=$.expr )"
     }
 
-    method parse($tokens is rw) {
-        return Constant.new(integer => chomp($tokens, t_const).Int);
+    method parse($parser) {
+	when $parser.match(t_const) {
+	    return Constant.parse($parser);
+	} orwhen $parser.match(t_minus, t_tilde) {
+
+	} orwhen $parser.match(t_
     }
 }
 
 class Return does Node {
-    has Constant $.const;
+    has Expression $.expr;
     
     method Str() {
-        return "Return( $.const )"
+        return "Return( $.expr )"
     }
 
-    method gen() {
-        gather {
-            take asm::Mov.new(src => $.const.gen, dst => asm::Register.new());
-            take asm::Ret.new();
-        }
-    }
+    method parse($parser) {
+        $parser.expect(t_return);
 
-    method parse($tokens is rw) {
-        chomp($tokens, t_return);
+        my $epxr = Expression::parse($parser);
 
-        my $con = Constant.parse($tokens);
+        $parser.expect(t_semicolon);
 
-        chomp($tokens, t_semicolon);
-
-        return self.new(const => $con);
+        return self.new(expr => $epxr);
     }
 
 }
@@ -81,21 +83,17 @@ class Function does Node {
         return "Function( name=\"$.name\", body=$.body )"
     }
 
-    method gen() {
-        return asm::Function.new(name => $.name, instructions => $.body.gen);
-    }
+    method parse($parser) {
+        $parser.expect(t_int);
+        my $name = $parser.expect(t_ident);
 
-    method parse($tokens is rw) {
-        chomp($tokens, t_int);
-        my $name = chomp($tokens, t_ident);
+        $parser.expect(t_paren_l);
+        $parser.expect(t_void);
+        $parser.expect(t_paren_r);
+        $parser.expect(t_brace_l);
 
-        chomp($tokens, t_paren_l);
-        chomp($tokens, t_void);
-        chomp($tokens, t_paren_r);
-        chomp($tokens, t_brace_l);
-
-        my $ret = Return.parse($tokens);
-        chomp($tokens, t_brace_r);
+        my $ret = Return.parse($parser);
+        $parser.expect(t_brace_r);
 
         return self.new(name => $name, body => $ret);
     }
@@ -108,21 +106,47 @@ class Program does Node {
         return "Program( $.function )"
     }
 
-    method gen() {
-        return asm::Program.new(function => $.function.gen);
-    }
-
-    method parse($tokens is rw) {
-        my $fun = Function.parse($tokens);
-        chomp($tokens, t_eof);
+    method parse($parser) {
+        my $fun = Function.parse($parser);
+        $parser.expect(t_eof);
         return self.new(function => $fun);
     }
 }
 
 class Parser is export {
+    has @.tokens is required;
+    has $!idx = 0;
+
+    method next() {
+	return @.tokens[$!idx++];
+    }
+
+    method peek() {
+	return @.tokens[$!idx];
+    }
+
+    method match(+@expected) {
+	my $peek = self.peek;
+	for @expected -> $expected {
+	    if $peek.type == $expected {
+		$!idx++;
+		return $peek;
+	    }
+	}
+    }
+
+    method expect(TokenType $expected) {
+	with self.match($expected) {
+	    return .lexeme;
+	} else {
+	    UnexpectedToken.new(
+		expected => $expected.Str,
+		found => self.peek.type.Str
+	    ).throw;
+	}
+    }
+
     method parse(@tokens) {
-        my $tokens = @tokens.iterator;
-        return Program.parse($tokens);
+        return Program.parse(Parser.new(tokens => @tokens));
     }
 }
-

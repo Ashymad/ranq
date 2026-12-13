@@ -1,7 +1,7 @@
 unit module parse;
 
 use tok;
-use asm;
+use tacky;
 
 class UnexpectedToken is Exception {
     has Str $.expected;
@@ -12,21 +12,47 @@ class UnexpectedToken is Exception {
     }
 }
 
+class MalformedExpresion is Exception {
+    has Str $.tok;
+
+    method message() {
+	"Malformed expression at $.tok"
+    }
+}
+
 role Node  {
     #method tacky { ... }
-    method Str { ... }
     method parse { ... }
 }
 
-role Expression does Node {
-    sub parse($parser) {
+class Constant {...};
+class Unop {...};
+
+class Expression does Node {
+    method parse($parser) {
 	given $parser.peek.type {
-	    when t_minus
+	    when t_const {
+		return Constant.parse($parser);
+	    }
+	    when $_ == t_minus or $_ == t_tilde {
+		return Unop.parse($parser);
+	    }
+	    when t_paren_l {
+		$parser.next;
+		my $inner = Expression.parse($parser);
+		$parser.expect(t_paren_r);
+		return $inner;
+	    }
+	    default {
+		MalformedExpresion.new(
+		    tok => .Str,
+		).throw;
+	    }
 	}
     }
 }
 
-class Constant does Expression {
+class Constant is Expression {
     has Int $.integer;
     
     method Str() {
@@ -38,7 +64,7 @@ class Constant does Expression {
     }
 }
 
-class Unop does Expression {
+class Unop is Expression {
     has TokenType $.op;
     has Expression $.expr;
 
@@ -47,11 +73,10 @@ class Unop does Expression {
     }
 
     method parse($parser) {
-	when $parser.match(t_const) {
-	    return Constant.parse($parser);
-	} orwhen $parser.match(t_minus, t_tilde) {
-
-	} orwhen $parser.match(t_
+	return self.new(
+	    op => $parser.match(t_minus, t_tilde).type,
+	    expr => Expression.parse($parser)
+	);
     }
 }
 
@@ -65,7 +90,7 @@ class Return does Node {
     method parse($parser) {
         $parser.expect(t_return);
 
-        my $epxr = Expression::parse($parser);
+        my $epxr = Expression.parse($parser);
 
         $parser.expect(t_semicolon);
 
@@ -73,7 +98,6 @@ class Return does Node {
     }
 
 }
-
 
 class Function does Node {
     has Str $.name;
@@ -135,12 +159,12 @@ class Parser is export {
 	}
     }
 
-    method expect(TokenType $expected) {
-	with self.match($expected) {
+    method expect(+@expected) {
+	with self.match(@expected) {
 	    return .lexeme;
 	} else {
 	    UnexpectedToken.new(
-		expected => $expected.Str,
+		expected => @expected.Str,
 		found => self.peek.type.Str
 	    ).throw;
 	}

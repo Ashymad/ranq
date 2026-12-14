@@ -4,7 +4,7 @@ use lib "src";
 use lex;
 use parse;
 
-my @stages = 'lex', 'parse', 'codegen', 'assemble';
+my @stages = 'lex', 'parse', 'tacky', 'codegen', 'assemble';
 
 my $end = @*ARGS[0];
 
@@ -29,6 +29,9 @@ for @stages -> $stage {
 	}
 	when 'parse' {
 	    $data = Parser.parse(@tokens);
+	}
+	when 'tacky' {
+	    $data = $data.tacky;
 	}
 	when 'codegen' {
 	    $data = $data.gen;
